@@ -1,6 +1,7 @@
 import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
+import { DocumentProcessingService } from '../document-processing/document-processing.service';
 import { Chunk, Document, DocumentStatus } from '../entities';
 import {
   DocumentsService,
@@ -19,6 +20,9 @@ describe('DocumentsService', () => {
   };
   let chunkRepository: {
     delete: jest.Mock;
+  };
+  let documentProcessingService: {
+    extractText: jest.Mock;
   };
 
   beforeEach(async () => {
@@ -43,6 +47,15 @@ describe('DocumentsService', () => {
       delete: jest.fn(),
     };
 
+    documentProcessingService = {
+      extractText: jest.fn().mockResolvedValue({
+        text: 'Extracted sample text',
+        format: 'pdf',
+        characterCount: 21,
+        pageCount: 1,
+      }),
+    };
+
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         DocumentsService,
@@ -53,6 +66,10 @@ describe('DocumentsService', () => {
         {
           provide: getRepositoryToken(Chunk),
           useValue: chunkRepository,
+        },
+        {
+          provide: DocumentProcessingService,
+          useValue: documentProcessingService,
         },
       ],
     }).compile();
@@ -84,7 +101,7 @@ describe('DocumentsService', () => {
   });
 
   describe('createFromUpload', () => {
-    it('saves document metadata with uploaded status', async () => {
+    it('saves document metadata and returns extracted text', async () => {
       const file: UploadedDocumentFile = {
         originalname: 'guide.pdf',
         mimetype: 'application/pdf',
@@ -102,15 +119,49 @@ describe('DocumentsService', () => {
         mimeType: 'application/pdf',
         sizeBytes: '1024',
         userId: '22222222-2222-2222-2222-222222222222',
-        status: DocumentStatus.UPLOADED,
+        status: DocumentStatus.PROCESSING,
       });
-      expect(result.status).toBe(DocumentStatus.UPLOADED);
+      expect(documentProcessingService.extractText).toHaveBeenCalledWith(file);
+      expect(result.document.status).toBe(DocumentStatus.UPLOADED);
+      expect(result.extractedText).toBe('Extracted sample text');
+      expect(result.format).toBe('pdf');
+      expect(result.characterCount).toBe(21);
+      expect(result.pageCount).toBe(1);
     });
 
-    it('throws BadRequestException when file is missing or unsupported', async () => {
+    it('marks document as failed when text extraction throws', async () => {
+      documentProcessingService.extractText.mockRejectedValueOnce(
+        new BadRequestException('Failed to parse PDF file'),
+      );
+      const file: UploadedDocumentFile = {
+        originalname: 'corrupt.pdf',
+        mimetype: 'application/pdf',
+        size: 128,
+        buffer: Buffer.from('corrupt'),
+      };
+
+      await expect(service.createFromUpload(file)).rejects.toThrow(
+        BadRequestException,
+      );
+
+      expect(documentRepository.save).toHaveBeenLastCalledWith(
+        expect.objectContaining({ status: DocumentStatus.FAILED }),
+      );
+    });
+
+    it('throws BadRequestException when file is missing, empty, or unsupported', async () => {
       await expect(service.createFromUpload(undefined)).rejects.toThrow(
         BadRequestException,
       );
+
+      await expect(
+        service.createFromUpload({
+          originalname: 'empty.txt',
+          mimetype: 'text/plain',
+          size: 0,
+          buffer: Buffer.alloc(0),
+        }),
+      ).rejects.toThrow(BadRequestException);
 
       await expect(
         service.createFromUpload({

@@ -4,45 +4,26 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { extname } from 'node:path';
 import { Repository } from 'typeorm';
+import {
+  DocumentProcessingService,
+  isSupportedDocumentFile,
+  type SupportedDocumentFormat,
+  type UploadedDocumentFile,
+} from '../document-processing/document-processing.service';
 import { Chunk, Document, DocumentStatus } from '../entities';
 
-export interface UploadedDocumentFile {
-  originalname: string;
-  mimetype: string;
-  size: number;
-  buffer: Buffer;
-}
+export { isSupportedDocumentFile, type UploadedDocumentFile };
 
-const ALLOWED_EXTENSION_MIMES: Record<string, readonly string[]> = {
-  '.pdf': ['application/pdf'],
-  '.docx': [
-    'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-  ],
-  '.txt': ['text/plain'],
-  '.csv': ['text/csv', 'application/csv', 'application/vnd.ms-excel'],
-};
+export interface UploadDocumentResult {
+  document: Document;
+  extractedText: string;
+  format: SupportedDocumentFormat;
+  characterCount: number;
+  pageCount?: number;
+}
 
 const ALLOWED_STATUSES = new Set<string>(Object.values(DocumentStatus));
-
-/**
- * Validates that an uploaded file has a supported extension (PDF, DOCX, TXT, CSV)
- * and a compatible MIME type.
- */
-export function isSupportedDocumentFile(
-  filename: string,
-  mimetype: string,
-): boolean {
-  const ext = extname(filename).toLowerCase();
-  const allowedMimes = ALLOWED_EXTENSION_MIMES[ext];
-  if (!allowedMimes) {
-    return false;
-  }
-  return (
-    allowedMimes.includes(mimetype) || mimetype === 'application/octet-stream'
-  );
-}
 
 @Injectable()
 export class DocumentsService {
@@ -51,15 +32,16 @@ export class DocumentsService {
     private readonly documentRepository: Repository<Document>,
     @InjectRepository(Chunk)
     private readonly chunkRepository: Repository<Chunk>,
+    private readonly documentProcessingService: DocumentProcessingService,
   ) {}
 
   /**
-   * Saves uploaded document metadata into the `documents` table with `uploaded` status.
+   * Validates the uploaded file, persists document metadata, and extracts readable text.
    */
   async createFromUpload(
     file: UploadedDocumentFile | undefined,
     userId?: string,
-  ): Promise<Document> {
+  ): Promise<UploadDocumentResult> {
     if (!file) {
       throw new BadRequestException('File is required');
     }
@@ -70,15 +52,39 @@ export class DocumentsService {
       );
     }
 
+    if (!file.buffer || file.size === 0 || file.buffer.length === 0) {
+      throw new BadRequestException('Uploaded file is empty.');
+    }
+
     const document = this.documentRepository.create({
       filename: file.originalname,
       mimeType: file.mimetype,
       sizeBytes: String(file.size),
       userId: userId ?? null,
-      status: DocumentStatus.UPLOADED,
+      status: DocumentStatus.PROCESSING,
     });
 
-    return this.documentRepository.save(document);
+    const savedDocument = await this.documentRepository.save(document);
+
+    try {
+      const extracted = await this.documentProcessingService.extractText(file);
+      savedDocument.status = DocumentStatus.UPLOADED;
+      const updatedDocument = await this.documentRepository.save(savedDocument);
+
+      return {
+        document: updatedDocument,
+        extractedText: extracted.text,
+        format: extracted.format,
+        characterCount: extracted.characterCount,
+        ...(extracted.pageCount !== undefined
+          ? { pageCount: extracted.pageCount }
+          : {}),
+      };
+    } catch (error) {
+      savedDocument.status = DocumentStatus.FAILED;
+      await this.documentRepository.save(savedDocument);
+      throw error;
+    }
   }
 
   /**

@@ -17,6 +17,7 @@ import { Document, DocumentStatus } from '../entities';
 import {
   DocumentsService,
   isSupportedDocumentFile,
+  type UploadDocumentResult,
   type UploadedDocumentFile,
 } from './documents.service';
 
@@ -47,7 +48,7 @@ export class DocumentsController {
   uploadDocument(
     @UploadedFile() file: UploadedDocumentFile | undefined,
     @Body('userId', new ParseUUIDPipe({ optional: true })) userId?: string,
-  ): Promise<Document> {
+  ): Promise<UploadDocumentResult> {
     return this.documentsService.createFromUpload(file, userId);
   }
 

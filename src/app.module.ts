@@ -12,6 +12,7 @@ import {
   Message,
   MessageSource,
 } from './entities';
+import { DocumentProcessingModule } from './document-processing/document-processing.module';
 
 export const { ObserveModule, ObserveInstrument } = createObserveModule();
 
@@ -42,6 +43,7 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
       serviceId: 'rag-backend',
     }),
     DocumentsModule,
+    DocumentProcessingModule,
   ],
   controllers: [AppController],
   providers: [AppService],

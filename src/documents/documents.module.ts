@@ -1,11 +1,12 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
+import { DocumentProcessingModule } from '../document-processing/document-processing.module';
 import { Chunk, Document } from '../entities';
 import { DocumentsController } from './documents.controller';
 import { DocumentsService } from './documents.service';
 
 @Module({
-  imports: [TypeOrmModule.forFeature([Document, Chunk])],
+  imports: [TypeOrmModule.forFeature([Document, Chunk]), DocumentProcessingModule],
   controllers: [DocumentsController],
   providers: [DocumentsService],
   exports: [DocumentsService],
